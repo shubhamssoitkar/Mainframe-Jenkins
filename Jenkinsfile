@@ -121,7 +121,6 @@ def renderJcl(
         jcl = jcl.replace("@${key}@", value.toString())
     }
 
-    // Check for unresolved configuration placeholders
     if (jcl =~ /@[A-Z0-9_]+@/) {
         error(
             "Unresolved JCL configuration tokens " +
@@ -139,9 +138,31 @@ def renderJcl(
     return outputPath
 }
 
+
+def getChangedCobolFiles() {
+
+    def changedPrograms = env.CHANGED_PROGRAMS?.trim()
+
+    if (!changedPrograms) {
+        return []
+    }
+
+    return changedPrograms.split(',').collect { programPath ->
+        [
+            name: programPath.tokenize('/').last(),
+            path: programPath
+        ]
+    }
+}
+
+
 pipeline {
 
     agent any
+
+    options {
+        disableConcurrentBuilds()
+    }
 
     parameters {
         string(
@@ -165,50 +186,40 @@ pipeline {
             }
         }
 
-        stages {
+        stage('Detect Changed Programs') {
+            steps {
+                script {
 
-    stage('Checkout') {
-        steps {
-            checkout scm
-        }
-    }
+                    def changedFiles = bat(
+                        script: '@git diff --name-only --diff-filter=AM HEAD~1 HEAD',
+                        returnStdout: true
+                    ).trim()
 
-    stage('Detect Changed Programs') {
-        steps {
-            script {
-                def changedFiles = bat(
-                    script: '@git diff --name-only --diff-filter=AM HEAD~1 HEAD',
-                    returnStdout: true
-                ).trim()
+                    def programs = changedFiles
+                        .readLines()
+                        .findAll {
+                            it.startsWith('src/coboldb2/') &&
+                            it.toLowerCase().endsWith('.cbl')
+                        }
 
-                def programs = changedFiles
-                    .readLines()
-                    .findAll {
-                        it.startsWith('src/coboldb2/') &&
-                        it.toLowerCase().endsWith('.cbl')
+                    env.CHANGED_PROGRAMS = programs.join(',')
+
+                    if (programs) {
+                        echo "Changed COBOL programs: ${programs.join(', ')}"
+                    } else {
+                        echo "No COBOL programs changed."
                     }
-
-                env.CHANGED_PROGRAMS = programs.join(',')
-
-                if (programs) {
-                    echo "Changed COBOL programs: ${programs.join(', ')}"
-                } else {
-                    echo "No COBOL programs changed."
                 }
             }
         }
-    }
-
-    stage('Upload COBOL Sources') {
-        // Keep your existing code here
-    }
-
-    stage('Compile Programs') {
-        // Keep your existing code here
-    }
-}
 
         stage('Upload COBOL Sources') {
+            when {
+                expression {
+                    return env.CHANGED_PROGRAMS?.trim()
+                }
+            }
+
             steps {
 
                 withCredentials([
@@ -232,8 +243,7 @@ pipeline {
                         def sourcePds =
                             selectedEnvironment.settings.libraries.jenkinsSource
 
-                        def cobolFiles =
-                            findFiles(glob: "${COBOL_DIR}/*.cbl")
+                        def cobolFiles = getChangedCobolFiles()
 
                         cobolFiles.each { file ->
 
@@ -256,6 +266,12 @@ pipeline {
         }
 
         stage('Compile Programs') {
+            when {
+                expression {
+                    return env.CHANGED_PROGRAMS?.trim()
+                }
+            }
+
             steps {
 
                 withCredentials([
@@ -277,8 +293,7 @@ pipeline {
                         def zosmf = settings.zosmf
                         def replacements = jclConfigurationValues(settings)
 
-                        def cobolFiles =
-                            findFiles(glob: "${COBOL_DIR}/*.cbl")
+                        def cobolFiles = getChangedCobolFiles()
 
                         cobolFiles.each { file ->
 
@@ -306,10 +321,12 @@ pipeline {
 
                             } finally {
 
-                                bat(
-                                    returnStatus: true,
-                                    script: "del /Q \"${jclPath}\""
-                                )
+                                if (fileExists(jclPath)) {
+                                    bat(
+                                        returnStatus: true,
+                                        script: "del /F /Q \"${jclPath.replace('/', '\\')}\""
+                                    )
+                                }
                             }
                         }
                     }
@@ -318,131 +335,36 @@ pipeline {
         }
 
         stage('Bind Programs') {
-            steps {
-
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'zosmf-credentials',
-                        usernameVariable: 'ZOSMF_USER',
-                        passwordVariable: 'ZOSMF_PASS'
-                    )
-                ]) {
-
-                    script {
-
-                        def selectedEnvironment =
-                            loadEnvironmentConfiguration(
-                                params.MAINFRAME_ENVIRONMENT
-                            )
-
-                        def settings = selectedEnvironment.settings
-                        def zosmf = settings.zosmf
-                        def replacements = jclConfigurationValues(settings)
-
-                        def cobolFiles =
-                            findFiles(glob: "${COBOL_DIR}/*.cbl")
-
-                        cobolFiles.each { file ->
-
-                            def pgmName = file.name
-                                .replaceAll(/(?i)\.cbl$/, "")
-                                .toUpperCase()
-
-                            echo "Submitting bind JCL for ${pgmName}"
-
-                            def jclPath = renderJcl(
-                                "BINDDB2.jcl",
-                                "BINDDB2_${pgmName}.jcl",
-                                pgmName,
-                                replacements
-                            )
-
-                            try {
-
-                                bat """
-                                    zowe zos-jobs submit local-file "${jclPath}" ^
-                                        --host "${zosmf.host}" --port "${zosmf.port}" ^
-                                        --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
-                                        --reject-unauthorized false --view-all-spool-content
-                                """
-
-                            } finally {
-
-                                bat(
-                                    returnStatus: true,
-                                    script: "del /Q \"${jclPath}\""
-                                )
-                            }
-                        }
-                    }
+            when {
+                expression {
+                    return false
                 }
+            }
+
+            steps {
+                echo "Bind stage disabled until JES return-code validation is implemented."
             }
         }
 
         stage('Run Programs') {
-            steps {
-
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'zosmf-credentials',
-                        usernameVariable: 'ZOSMF_USER',
-                        passwordVariable: 'ZOSMF_PASS'
-                    )
-                ]) {
-
-                    script {
-
-                        def selectedEnvironment =
-                            loadEnvironmentConfiguration(
-                                params.MAINFRAME_ENVIRONMENT
-                            )
-
-                        def settings = selectedEnvironment.settings
-                        def zosmf = settings.zosmf
-                        def replacements = jclConfigurationValues(settings)
-
-                        def cobolFiles =
-                            findFiles(glob: "${COBOL_DIR}/*.cbl")
-
-                        cobolFiles.each { file ->
-
-                            def pgmName = file.name
-                                .replaceAll(/(?i)\.cbl$/, "")
-                                .toUpperCase()
-
-                            echo "Submitting run JCL for ${pgmName}"
-
-                            def jclPath = renderJcl(
-                                "RUNJCL.jcl",
-                                "RUNJCL_${pgmName}.jcl",
-                                pgmName,
-                                replacements
-                            )
-
-                            try {
-
-                                bat """
-                                    zowe zos-jobs submit local-file "${jclPath}" ^
-                                        --host "${zosmf.host}" --port "${zosmf.port}" ^
-                                        --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
-                                        --reject-unauthorized false --view-all-spool-content
-                                """
-
-                            } finally {
-
-                                bat(
-                                    returnStatus: true,
-                                    script: "del /Q \"${jclPath}\""
-                                )
-                            }
-                        }
-                    }
+            when {
+                expression {
+                    return false
                 }
+            }
+
+            steps {
+                echo "Run stage disabled for automatic Git builds."
             }
         }
     }
 
     post {
+
+        success {
+            echo "Jenkins pipeline completed successfully."
+        }
+
         failure {
             echo "Pipeline failed. Check Jenkins console output."
         }
