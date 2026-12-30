@@ -165,6 +165,49 @@ pipeline {
             }
         }
 
+        stages {
+
+    stage('Checkout') {
+        steps {
+            checkout scm
+        }
+    }
+
+    stage('Detect Changed Programs') {
+        steps {
+            script {
+                def changedFiles = bat(
+                    script: '@git diff --name-only --diff-filter=AM HEAD~1 HEAD',
+                    returnStdout: true
+                ).trim()
+
+                def programs = changedFiles
+                    .readLines()
+                    .findAll {
+                        it.startsWith('src/coboldb2/') &&
+                        it.toLowerCase().endsWith('.cbl')
+                    }
+
+                env.CHANGED_PROGRAMS = programs.join(',')
+
+                if (programs) {
+                    echo "Changed COBOL programs: ${programs.join(', ')}"
+                } else {
+                    echo "No COBOL programs changed."
+                }
+            }
+        }
+    }
+
+    stage('Upload COBOL Sources') {
+        // Keep your existing code here
+    }
+
+    stage('Compile Programs') {
+        // Keep your existing code here
+    }
+}
+
         stage('Upload COBOL Sources') {
             steps {
 
