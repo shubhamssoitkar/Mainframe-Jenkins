@@ -1,3 +1,6 @@
+def compilationResults = []
+
+
 def readJsonFile(String filePath) {
     return readJSON(
         file: filePath,
@@ -162,6 +165,7 @@ pipeline {
 
     options {
         disableConcurrentBuilds()
+        skipDefaultCheckout()
     }
 
     parameters {
@@ -175,7 +179,7 @@ pipeline {
     }
 
     environment {
-        COBOL_DIR = "src/coboldb2"
+        COBOL_DIR = 'src/coboldb2'
     }
 
     stages {
@@ -186,12 +190,14 @@ pipeline {
             }
         }
 
+
         stage('Detect Changed Programs') {
             steps {
                 script {
 
                     def changedFiles = bat(
-                        script: '@git diff --name-only --diff-filter=AM HEAD~1 HEAD',
+                        script:
+                            '@git diff --name-only --diff-filter=AM HEAD~1 HEAD',
                         returnStdout: true
                     ).trim()
 
@@ -205,15 +211,20 @@ pipeline {
                     env.CHANGED_PROGRAMS = programs.join(',')
 
                     if (programs) {
-                        echo "Changed COBOL programs: ${programs.join(', ')}"
+                        echo(
+                            "Changed COBOL programs: " +
+                            "${programs.join(', ')}"
+                        )
                     } else {
-                        echo "No COBOL programs changed."
+                        echo 'No COBOL programs changed.'
                     }
                 }
             }
         }
 
+
         stage('Upload COBOL Sources') {
+
             when {
                 expression {
                     return env.CHANGED_PROGRAMS?.trim()
@@ -248,15 +259,27 @@ pipeline {
                         cobolFiles.each { file ->
 
                             def pgmName = file.name
-                                .replaceAll(/(?i)\.cbl$/, "")
+                                .replaceAll(/(?i)\.cbl$/, '')
                                 .toUpperCase()
 
-                            echo "Uploading ${file.name} to ${sourcePds}(${pgmName})"
+                            if (!(pgmName ==~ /[A-Z0-9@#$]{1,8}/)) {
+                                error(
+                                    "Invalid PDS member name: ${pgmName}"
+                                )
+                            }
+
+                            echo(
+                                "Uploading ${file.name} to " +
+                                "${sourcePds}(${pgmName})"
+                            )
 
                             bat """
+                                @echo off
                                 zowe files upload file-to-data-set "${file.path}" "${sourcePds}(${pgmName})" ^
-                                    --host "${zosmf.host}" --port "${zosmf.port}" ^
-                                    --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
+                                    --host "${zosmf.host}" ^
+                                    --port "${zosmf.port}" ^
+                                    --user %ZOSMF_USER% ^
+                                    --password %ZOSMF_PASS% ^
                                     --reject-unauthorized false
                             """
                         }
@@ -265,7 +288,9 @@ pipeline {
             }
         }
 
+
         stage('Compile Programs') {
+
             when {
                 expression {
                     return env.CHANGED_PROGRAMS?.trim()
@@ -298,26 +323,37 @@ pipeline {
                         cobolFiles.each { file ->
 
                             def pgmName = file.name
-                                .replaceAll(/(?i)\.cbl$/, "")
+                                .replaceAll(/(?i)\.cbl$/, '')
                                 .toUpperCase()
 
-                            echo "Submitting compile JCL for ${pgmName}"
+                            def jobId = 'UNKNOWN'
+                            def returnCode = 'UNKNOWN'
+                            def status = 'FAILED'
 
-                            def jclPath = renderJcl(
-                                "COMPDB2.jcl",
-                                "COMPDB2_${pgmName}.jcl",
-                                pgmName,
-                                replacements
-                            )
+                            def jclPath = ''
+
+                            def logDirectory =
+                                "build-logs/${pgmName}"
 
                             try {
+
+                                echo "Compiling program: ${pgmName}"
+
+                                jclPath = renderJcl(
+                                    'COMPDB2.jcl',
+                                    "COMPDB2_${pgmName}.jcl",
+                                    pgmName,
+                                    replacements
+                                )
 
                                 def jobOutput = bat(
                                     script: """
                                         @echo off
                                         zowe zos-jobs submit local-file "${jclPath}" ^
-                                            --host "${zosmf.host}" --port "${zosmf.port}" ^
-                                            --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
+                                            --host "${zosmf.host}" ^
+                                            --port "${zosmf.port}" ^
+                                            --user %ZOSMF_USER% ^
+                                            --password %ZOSMF_PASS% ^
                                             --reject-unauthorized false ^
                                             --wait-for-output ^
                                             --response-format-json
@@ -330,57 +366,100 @@ pipeline {
                                     returnPojo: true
                                 )
 
-                                def jobData = jobResult.data ?: jobResult
+                                def jobData =
+                                    jobResult.data ?: jobResult
 
-                                def jobId = jobData.jobid
-                                def returnCode = jobData.retcode
+                                jobId =
+                                    jobData.jobid?.toString() ?: 'UNKNOWN'
+
+                                returnCode =
+                                    jobData.retcode?.toString() ?: 'UNKNOWN'
 
                                 echo "Program     : ${pgmName}"
                                 echo "Job ID      : ${jobId}"
                                 echo "Return Code : ${returnCode}"
 
-                                if (!jobId || !returnCode) {
+                                if (!(jobId ==~ /[A-Z]+\d+/)) {
                                     error(
-                                        "Unable to retrieve JES job status for ${pgmName}"
+                                        "Invalid or missing JES Job ID " +
+                                        "for ${pgmName}: ${jobId}"
                                     )
                                 }
 
-                                def rcMatch =
-                                    (returnCode.toString() =~ /CC\s+(\d+)/)
+                                // Download the complete JES spool output.
+                                echo "Downloading JES logs for ${jobId}"
 
-                                if (!rcMatch.find()) {
+                                def downloadStatus = bat(
+                                    returnStatus: true,
+                                    script: """
+                                        @echo off
+                                        zowe zos-jobs download output "${jobId}" ^
+                                            --directory "${logDirectory}" ^
+                                            --host "${zosmf.host}" ^
+                                            --port "${zosmf.port}" ^
+                                            --user %ZOSMF_USER% ^
+                                            --password %ZOSMF_PASS% ^
+                                            --reject-unauthorized false
+                                    """
+                                )
+
+                                if (downloadStatus != 0) {
                                     error(
-                                        "Unexpected JES return code: ${returnCode}"
+                                        "JES spool download failed for " +
+                                        "${pgmName}, Job ID: ${jobId}"
+                                    )
+                                }
+
+                                // Validate the actual JES return code.
+                                def rcMatch =
+                                    (returnCode =~ /^CC\s+(\d+)$/)
+
+                                if (!rcMatch.matches()) {
+                                    error(
+                                        "Unexpected JES return code: " +
+                                        "${returnCode}"
                                     )
                                 }
 
                                 def rc = rcMatch.group(1).toInteger()
 
-                                if (rc >= 8) {
-                                    error(
-                                        "Compilation FAILED: ${pgmName}, " +
-                                        "Job ID: ${jobId}, RC: ${rc}"
-                                    )
+                                if (rc == 0) {
+                                    status = 'SUCCESS'
+                                } else if (rc == 4) {
+                                    status = 'WARNING'
+                                } else {
+                                    status = 'FAILED'
                                 }
 
-                                if (rc == 4) {
-                                    echo(
-                                        "Compilation completed with WARNINGS: " +
-                                        "${pgmName}, RC: 4"
-                                    )
-                                } else {
-                                    echo(
-                                        "Compilation SUCCESS: " +
-                                        "${pgmName}, RC: ${rc}"
+                                echo '----------------------------------------'
+                                echo "Program     : ${pgmName}"
+                                echo "Job ID      : ${jobId}"
+                                echo "Return Code : ${returnCode}"
+                                echo "Status      : ${status}"
+                                echo '----------------------------------------'
+
+                                if (status == 'FAILED') {
+                                    error(
+                                        "Compilation FAILED: ${pgmName}, " +
+                                        "Job ID: ${jobId}, " +
+                                        "Return Code: ${returnCode}"
                                     )
                                 }
 
                             } finally {
 
-                                if (fileExists(jclPath)) {
+                                compilationResults.add([
+                                    program: pgmName,
+                                    jobId: jobId,
+                                    returnCode: returnCode,
+                                    status: status
+                                ])
+
+                                if (jclPath && fileExists(jclPath)) {
                                     bat(
                                         returnStatus: true,
-                                        script: "del /F /Q \"${jclPath.replace('/', '\\')}\""
+                                        script:
+                                            "del /F /Q \"${jclPath.replace('/', '\\')}\""
                                     )
                                 }
                             }
@@ -390,7 +469,9 @@ pipeline {
             }
         }
 
+
         stage('Bind Programs') {
+
             when {
                 expression {
                     return false
@@ -398,11 +479,15 @@ pipeline {
             }
 
             steps {
-                echo "Bind stage disabled until JES return-code validation is implemented."
+                echo(
+                    'Bind stage disabled for automatic Git builds.'
+                )
             }
         }
 
+
         stage('Run Programs') {
+
             when {
                 expression {
                     return false
@@ -410,19 +495,65 @@ pipeline {
             }
 
             steps {
-                echo "Run stage disabled for automatic Git builds."
+                echo(
+                    'Run stage disabled for automatic Git builds.'
+                )
             }
         }
     }
 
+
     post {
 
+        always {
+
+            script {
+
+                def summary = ''
+
+                summary += 'MAINFRAME COMPILATION SUMMARY\n'
+                summary += '========================================\n'
+                summary += "Jenkins Job   : ${env.JOB_NAME}\n"
+                summary += "Jenkins Build : ${env.BUILD_NUMBER}\n"
+                summary += '========================================\n\n'
+
+                if (compilationResults.isEmpty()) {
+
+                    summary += 'No compilation results recorded.\n'
+
+                } else {
+
+                    compilationResults.each { result ->
+
+                        summary += "Program     : ${result.program}\n"
+                        summary += "Job ID      : ${result.jobId}\n"
+                        summary += "Return Code : ${result.returnCode}\n"
+                        summary += "Status      : ${result.status}\n"
+                        summary += '----------------------------------------\n'
+                    }
+                }
+
+                echo summary
+
+                writeFile(
+                    file: 'compilation-summary.txt',
+                    text: summary
+                )
+
+                archiveArtifacts(
+                    artifacts:
+                        'build-logs/**/*.txt,compilation-summary.txt',
+                    allowEmptyArchive: false
+                )
+            }
+        }
+
         success {
-            echo "Jenkins pipeline completed successfully."
+            echo 'Jenkins compilation pipeline completed successfully.'
         }
 
         failure {
-            echo "Pipeline failed. Check Jenkins console output."
+            echo 'Pipeline failed. Review the archived JES logs.'
         }
     }
 }
