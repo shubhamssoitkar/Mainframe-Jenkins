@@ -6,7 +6,8 @@ This repository demonstrates a Windows-based Jenkins CI/CD pipeline for COBOL-DB
 
 Mainframe-Jenkins/
 ├── Jenkinsfile                 # Jenkins declarative pipeline
-├── build.ps1                   # Optional local/VS Code PowerShell build
+├── compile_build/
+│   └── build.ps1               # Local/VS Code PowerShell build
 ├── src/
 │   ├── coboldb2/
 │   │   ├── COBPGM1.cbl         # DB2 account report
@@ -76,7 +77,7 @@ The pipeline generates temporary files named `COMPDB2_<PROGRAM>.jcl`, `BINDDB2_<
 
 ## Local VS Code build
 
-The repository also includes `build.ps1` and a default VS Code build task in `.vscode/tasks.json`.
+The repository also includes `compile_build/build.ps1` and a default VS Code build task in `.vscode/tasks.json`.
 
 Requirements:
 
@@ -89,11 +90,17 @@ Open a COBOL file and run **Terminal > Run Build Task**, or execute:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
-  -File .\build.ps1 `
+  -File .\compile_build\build.ps1 `
   -SourceFile .\src\coboldb2\COBPGM1.cbl
 ```
 
-`build.ps1` detects COBOL-DB2 source, uploads it to `Z10791.VEGA2T.COBDB2`, submits `Z10791.VEGA2T.JCL(COMPDB2)`, saves the JES spool output in `logs/`, and retains at most 10 generated log files.
+`compile_build/build.ps1` detects COBOL-DB2 source, uploads it to `Z10791.VEGA2T.COBDB2`, submits `Z10791.VEGA2T.JCL(COMPDB2)`, saves the JES spool output in `compile_build/logs/`, and retains at most 10 generated log files. It reports when the compile job starts and completes, and its elapsed time, in the console and completion dialog.
+
+### Bulk build
+
+Run the **Bulk Compile Mainframe Programs** task (bound to `Ctrl+Alt+Shift+M`) to process the entries in `compile_build/bulk_compile_programs.txt`. Add one program name per line under `[GIT]` for a local `.cbl` file, or under `[MAINFRAME]` after setting `LIBRARY=<source PDS>` for mainframe source members. Local source files are searched by name under the repository; mainframe entries are read from the specified PDS. The console and saved summaries include bulk start/end times and elapsed time, plus start/end times and elapsed time for each program. When all entries are processed, a dialog shows the overall duration and success, warning, and failure counts. The bulk runner saves per-run summaries in `compile_build/logs/` and refreshes `BulkBuild_History.txt` with the newest run at the top, followed by earlier runs.
+
+The configured `[GIT]` entries must have matching `.cbl` files in this checkout; entries without a local source are reported as failed. Each program is built using the same logic as the single-program script.
 
 ## Current COBOL programs
 
@@ -123,4 +130,4 @@ The Jenkins pipeline substitutes `&PGMNAME` in each JCL template. Program names 
 
 ## Logs
 
-JES spool logs saved by `build.ps1` are stored in `logs/` and ignored by Git. Jenkins prints spool output directly in the build console because the pipeline submits jobs with `--view-all-spool-content`.
+JES spool logs saved by `compile_build/build.ps1` are stored in `compile_build/logs/`. Jenkins prints spool output directly in the build console because the pipeline submits jobs with `--view-all-spool-content`.

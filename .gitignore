@@ -1,2 +1,3 @@
 # Ignore mainframe compilation logs
 /logs/
+/compile_build/logs/

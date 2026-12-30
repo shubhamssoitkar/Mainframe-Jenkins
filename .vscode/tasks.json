@@ -1,28 +1,60 @@
 {
-  "version": "2.0.0",
-  "tasks": [
-    {
-      "label": "Compile COBOL DB2",
-      "type": "process",
-      "command": "powershell.exe",
-      "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}/build.ps1",
-        "-SourceFile",
-        "${file}"
-      ],
-      "group": {
-        "kind": "build",
-        "isDefault": true
-      },
-      "presentation": {
-        "reveal": "always",
-        "panel": "shared"
-      },
-      "problemMatcher": []
-    }
-  ]
+    "version": "2.0.0",
+    "tasks": [
+        // ==================================================
+        // SINGLE PROGRAM COMPILATION
+        // Shortcut: Ctrl + Shift + B
+        // Compiles the currently opened COBOL program
+        // ==================================================
+        {
+            "label": "Compile COBOL DB2",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\compile_build\\build.ps1",
+                "-SourceFile",
+                "${file}"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+
+        // ==================================================
+        // BULK PROGRAM COMPILATION
+        // # CMD --> .\compile_build\build-multiple.ps1
+        // Reads bulk_compile_programs.txt
+        // Supports GIT and MAINFRAME programs
+        // ==================================================
+        {
+            "label": "Bulk Compile Mainframe Programs",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-STA",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\compile_build\\build-multiple.ps1"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ]
 }

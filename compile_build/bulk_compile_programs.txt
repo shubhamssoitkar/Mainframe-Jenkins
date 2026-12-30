@@ -1,0 +1,32 @@
+# ==================================================
+# BULK MAINFRAME COMPILATION CONFIGURATION
+# ==================================================
+# PURPOSE:
+# Define programs to compile from Git or Mainframe.
+#
+# INSTRUCTIONS:
+# 1. Add program names under the appropriate section.
+# 2. [GIT]       - Programs from local Git repository.
+# 3. [MAINFRAME] - Programs from mainframe PDS libraries.
+# 4. LIBRARY     - Source PDS for mainframe programs.
+# 5. Enter one program name per line.
+# 6. Lines starting with # and blank lines are ignored.
+# 7. Program type and compiler are detected automatically.
+# ==================================================
+
+[GIT]
+COBPGM1
+COBPGM2
+
+[MAINFRAME]
+LIBRARY=Z10791.VEGA2T.COBOL
+CBL0001
+CUSTPGM
+
+LIBRARY=Z10791.VEGA2T.COBDB2
+BANKDB2
+COBPGM1
+
+# ==================================================
+# END OF PROGRAM LIST
+# ==================================================s

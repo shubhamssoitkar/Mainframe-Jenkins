@@ -1,0 +1,18 @@
+{
+  "COBOL": {
+    "jcl": "COMPCOB",
+    "maxRC": 4
+  },
+  "COBOL-DB2": {
+    "jcl": "COMPDB2",
+    "maxRC": 4
+  },
+  "COBOL-CICS": {
+    "jcl": "COMPCICS",
+    "maxRC": 4
+  },
+  "COBOL-CICS-DB2": {
+    "jcl": "COMPCDB2",
+    "maxRC": 4
+  }
+}
