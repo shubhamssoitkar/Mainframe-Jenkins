@@ -89,7 +89,7 @@
            .
 
        SUMMARY-PARA.
-           DISPLAY "===================================="
+           DISPLAY "========================================"
            DISPLAY "TOTAL ACCOUNTS : " WS-TOTAL-ACCTS
            DISPLAY "TOTAL BALANCE  : " WS-TOTAL-BALANCE
-           DISPLAY "====================================".
+           DISPLAY "========================================".
