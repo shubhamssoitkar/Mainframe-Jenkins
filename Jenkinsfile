@@ -312,12 +312,68 @@ pipeline {
 
                             try {
 
-                                bat """
-                                    zowe zos-jobs submit local-file "${jclPath}" ^
-                                        --host "${zosmf.host}" --port "${zosmf.port}" ^
-                                        --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
-                                        --reject-unauthorized false --view-all-spool-content
-                                """
+                                def jobOutput = bat(
+                                    script: """
+                                        @echo off
+                                        zowe zos-jobs submit local-file "${jclPath}" ^
+                                            --host "${zosmf.host}" --port "${zosmf.port}" ^
+                                            --user %ZOSMF_USER% --password %ZOSMF_PASS% ^
+                                            --reject-unauthorized false ^
+                                            --wait-for-output ^
+                                            --response-format-json
+                                    """,
+                                    returnStdout: true
+                                ).trim()
+
+                                def jobResult = readJSON(
+                                    text: jobOutput,
+                                    returnPojo: true
+                                )
+
+                                def jobData = jobResult.data ?: jobResult
+
+                                def jobId = jobData.jobid
+                                def returnCode = jobData.retcode
+
+                                echo "Program     : ${pgmName}"
+                                echo "Job ID      : ${jobId}"
+                                echo "Return Code : ${returnCode}"
+
+                                if (!jobId || !returnCode) {
+                                    error(
+                                        "Unable to retrieve JES job status for ${pgmName}"
+                                    )
+                                }
+
+                                def rcMatch =
+                                    (returnCode.toString() =~ /CC\s+(\d+)/)
+
+                                if (!rcMatch.find()) {
+                                    error(
+                                        "Unexpected JES return code: ${returnCode}"
+                                    )
+                                }
+
+                                def rc = rcMatch.group(1).toInteger()
+
+                                if (rc >= 8) {
+                                    error(
+                                        "Compilation FAILED: ${pgmName}, " +
+                                        "Job ID: ${jobId}, RC: ${rc}"
+                                    )
+                                }
+
+                                if (rc == 4) {
+                                    echo(
+                                        "Compilation completed with WARNINGS: " +
+                                        "${pgmName}, RC: 4"
+                                    )
+                                } else {
+                                    echo(
+                                        "Compilation SUCCESS: " +
+                                        "${pgmName}, RC: ${rc}"
+                                    )
+                                }
 
                             } finally {
 
