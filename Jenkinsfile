@@ -121,12 +121,11 @@ def renderJcl(
         jcl = jcl.replace("@${key}@", value.toString())
     }
 
-    def unresolvedTokens = jcl.findAll(/@[A-Z0-9_]+@/)
-
-    if (unresolvedTokens) {
+    // Check for unresolved configuration placeholders
+    if (jcl =~ /@[A-Z0-9_]+@/) {
         error(
-            "Unresolved JCL configuration tokens in " +
-            "${templateName}: ${unresolvedTokens.unique().join(', ')}"
+            "Unresolved JCL configuration tokens " +
+            "found in ${templateName}"
         )
     }
 
@@ -139,7 +138,6 @@ def renderJcl(
 
     return outputPath
 }
-
 
 pipeline {
 
