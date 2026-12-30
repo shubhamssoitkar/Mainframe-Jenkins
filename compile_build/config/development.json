@@ -1,0 +1,35 @@
+{
+  "zosmf": {
+    "host": "204.90.115.200",
+    "port": 10443
+  },
+  "libraries": {
+    "compilerJcl": "Z10791.VEGA2T.JCL",
+    "copybook": "Z10791.COPY",
+    "source": {
+      "COBOL": "Z10791.VEGA2T.COBOL",
+      "COBOL-DB2": "Z10791.VEGA2T.COBDB2"
+    },
+    "jenkinsSource": "Z10791.CBL",
+    "dbrm": "Z10791.DBRMLIB",
+    "dclgen": "Z10791.DCLGEN",
+    "load": "Z10791.LOAD",
+    "publicLoad": "ZXP.PUBLIC.LOAD",
+    "compiler": "IGY650.SIGYCOMP",
+    "ceeRun": "CEE.SCEERUN",
+    "ceeRun2": "CEE.SCEERUN2",
+    "ceeLinkEx": "CEE.SCEELKEX",
+    "ceeLinkEd": "CEE.SCEELKED",
+    "db2Exit": "DSND10.DBDG.SDSNEXIT",
+    "db2Load": "DSND10.SDSNLOAD",
+    "db2Load2": "DSND10.SDSNLOD2"
+  },
+  "db2": {
+    "subsystem": "DBDG",
+    "plan": "Z10791"
+  },
+  "jclMembers": {
+    "COBOL": "COMPCOB",
+    "COBOL-DB2": "COMPDB2"
+  }
+}

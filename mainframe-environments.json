@@ -1,0 +1,6 @@
+{
+  "activeEnvironment": "DEV",
+  "environments": {
+    "DEV": "compile_build/config/development.json"
+  }
+}

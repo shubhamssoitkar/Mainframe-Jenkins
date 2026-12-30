@@ -3,6 +3,14 @@
 # CMD --> .\compile_build\build-multiple.ps1
 # ============================================================
 
+param(
+    [string]$EnvironmentName,
+
+    [switch]$ShowNotification,
+
+    [switch]$ThrowOnFailure
+)
+
 $ErrorActionPreference = "Stop"
 
 function Format-ElapsedTime {
@@ -22,10 +30,93 @@ function Format-ElapsedTime {
 
 $BuildFolder = $PSScriptRoot
 $ProjectRoot = Split-Path $BuildFolder -Parent
+$EnvironmentRegistryFile = Join-Path $ProjectRoot "mainframe-environments.json"
 
 $ProgramFile = Join-Path $BuildFolder "bulk_compile_programs.txt"
 $BuildScript = Join-Path $BuildFolder "build.ps1"
 $LogFolder   = Join-Path $BuildFolder "logs"
+$MaxLogFiles = 10
+
+if (-not (Test-Path -LiteralPath $EnvironmentRegistryFile -PathType Leaf)) {
+    throw "Environment registry file not found: $EnvironmentRegistryFile"
+}
+
+try {
+    $MainframeConfiguration = Get-Content -LiteralPath $EnvironmentRegistryFile -Raw |
+        ConvertFrom-Json
+}
+catch {
+    throw "Unable to read environment registry: $($_.Exception.Message)"
+}
+
+if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
+    $EnvironmentName = [string]$MainframeConfiguration.activeEnvironment
+}
+
+if ([string]::IsNullOrWhiteSpace($EnvironmentName) -or $EnvironmentName -cnotmatch '^[A-Za-z0-9_-]+$') {
+    throw "Invalid or missing environment name. Set activeEnvironment in $EnvironmentRegistryFile or pass -EnvironmentName."
+}
+
+$EnvironmentProperty = $MainframeConfiguration.environments.PSObject.Properties[$EnvironmentName]
+
+if (-not $EnvironmentProperty) {
+    $AvailableEnvironments = @($MainframeConfiguration.environments.PSObject.Properties.Name) -join ", "
+    throw "Environment '$EnvironmentName' is not configured in $EnvironmentRegistryFile. Available environments: $AvailableEnvironments"
+}
+
+$EnvironmentProfilePath = [string]$EnvironmentProperty.Value
+if ([string]::IsNullOrWhiteSpace($EnvironmentProfilePath)) {
+    throw "Environment '$EnvironmentName' has no profile file configured in $EnvironmentRegistryFile."
+}
+
+$EnvironmentConfigFile = Join-Path $ProjectRoot $EnvironmentProfilePath
+if (-not (Test-Path -LiteralPath $EnvironmentConfigFile -PathType Leaf)) {
+    throw "Environment profile file not found for '$EnvironmentName': $EnvironmentConfigFile"
+}
+
+try {
+    $EnvironmentConfig = Get-Content -LiteralPath $EnvironmentConfigFile -Raw |
+        ConvertFrom-Json
+}
+catch {
+    throw "Unable to read environment profile '$EnvironmentName': $($_.Exception.Message)"
+}
+
+$SourceLibraries = $EnvironmentConfig.libraries.source
+
+if (-not $SourceLibraries) {
+    throw "Environment '$EnvironmentName' does not define source libraries in $EnvironmentConfigFile."
+}
+
+function Remove-OldBulkSummaries {
+
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Directory,
+
+        [Parameter(Mandatory = $true)]
+        [int]$MaxFiles
+    )
+
+    $SummaryFiles = @(
+        Get-ChildItem -LiteralPath $Directory `
+            -Filter "BulkBuild_*.txt" `
+            -File |
+        Where-Object {
+            $_.Name -match '^BulkBuild_[0-9]{8}_[0-9]{6}\.txt$'
+        } |
+        Sort-Object Name -Descending
+    )
+
+    if ($SummaryFiles.Count -le $MaxFiles) {
+        return
+    }
+
+    foreach ($File in ($SummaryFiles | Select-Object -Skip $MaxFiles)) {
+        Remove-Item -LiteralPath $File.FullName -Force
+        Write-Host "Deleted old bulk summary: $($File.Name)" -ForegroundColor Yellow
+    }
+}
 
 # ------------------------------------------------------------
 # VALIDATION
@@ -74,7 +165,30 @@ foreach ($Line in Get-Content $ProgramFile) {
     }
 
     if ($Line -match "^LIBRARY=(.+)$") {
-        $Library = $Matches[1].Trim()
+        $LibraryEntry = $Matches[1].Trim()
+        $LibraryProperty = $SourceLibraries.PSObject.Properties[$LibraryEntry]
+
+        if ($LibraryProperty) {
+            $Library = [string]$LibraryProperty.Value
+        }
+        else {
+            $DatasetPattern = '^[A-Za-z@#$][A-Za-z0-9@#$]{0,7}(?:\.[A-Za-z@#$][A-Za-z0-9@#$]{0,7})+$'
+
+            if ($LibraryEntry -notmatch $DatasetPattern) {
+                throw "Invalid source library '$LibraryEntry'. Use a configured source library key or a fully qualified dataset name."
+            }
+
+            $ConfiguredSourceLibraries = @(
+                $SourceLibraries.PSObject.Properties |
+                ForEach-Object { [string]$_.Value }
+            )
+
+            if ($ConfiguredSourceLibraries -notcontains $LibraryEntry) {
+                throw "Source dataset '$LibraryEntry' is not configured for environment '$EnvironmentName'."
+            }
+
+            $Library = $LibraryEntry.ToUpperInvariant()
+        }
         continue
     }
 
@@ -115,6 +229,7 @@ Write-Host "============================================"
 Write-Host "        BULK MAINFRAME COMPILATION"
 Write-Host "============================================"
 Write-Host "Total Programs : $($Programs.Count)"
+Write-Host "Environment    : $EnvironmentName"
 Write-Host "Started        : $($BulkStartedAt.ToString('yyyy-MM-dd HH:mm:ss'))"
 
 foreach ($Program in $Programs) {
@@ -175,7 +290,9 @@ foreach ($Program in $Programs) {
             -ExecutionPolicy Bypass `
             -File $BuildScript `
             -SourceFile $SourceFile `
-            -NoNotification 2>&1 |
+            -EnvironmentName $EnvironmentName `
+            -NoNotification `
+            -NoJobLog 2>&1 |
         ForEach-Object {
             $OutputLines += [string]$_
             Write-Host $_
@@ -261,6 +378,10 @@ foreach ($Program in $Programs) {
 $BulkStopwatch.Stop()
 $BulkCompletedAt = Get-Date
 $BulkElapsedTime = Format-ElapsedTime -Elapsed $BulkStopwatch.Elapsed
+$SortedResults = @(
+    $Results |
+    Sort-Object SrNo
+)
 
 # ------------------------------------------------------------
 # FINAL SUMMARY
@@ -271,8 +392,8 @@ Write-Host "============================================"
 Write-Host "           BULK BUILD SUMMARY"
 Write-Host "============================================"
 
-$Results |
-    Format-Table SrNo, Program, StartedAt, CompletedAt, Elapsed, ReturnCode, Status -AutoSize
+$SortedResults |
+    Format-Table SrNo, Program, StartedAt, ReturnCode, Status, CompletedAt, Elapsed, Source, Library -AutoSize
 
 Write-Host "Total Programs : $($Programs.Count)"
 Write-Host "Processed      : $($Results.Count)/$($Programs.Count)"
@@ -300,7 +421,7 @@ $SummaryText = @(
     "Completed      : $($BulkCompletedAt.ToString('yyyy-MM-dd HH:mm:ss'))"
     "Elapsed        : $BulkElapsedTime"
     ""
-    ($Results | Format-Table SrNo, Program, StartedAt, CompletedAt, Elapsed, Source, Library, ReturnCode, Status -AutoSize | Out-String)
+    ($SortedResults | Format-Table SrNo, Program, StartedAt, ReturnCode, Status, CompletedAt, Elapsed, Source, Library -AutoSize | Out-String -Width 200)
     "Total Programs : $($Programs.Count)"
     "Processed      : $($Results.Count)/$($Programs.Count)"
     "Success        : $SuccessCount"
@@ -314,37 +435,59 @@ Write-Host ""
 Write-Host "Summary generated: $SummaryFile" -ForegroundColor Green
 
 $HistoryFile = Join-Path $LogFolder "BulkBuild_History.txt"
-$SummaryFiles = @(
-    Get-ChildItem -LiteralPath $LogFolder `
-        -Filter "BulkBuild_*.txt" `
-        -File |
-    Where-Object {
-        $_.Name -match '^BulkBuild_\d{8}_\d{6}\.txt$'
-    } |
-    Sort-Object Name -Descending
-)
-
-$HistoryEntries = foreach ($File in $SummaryFiles) {
+$CurrentHistoryEntry = @(
     "============================================================"
-    "Run: $($File.Name)"
-    Get-Content -LiteralPath $File.FullName -Raw
+    "Run: $(Split-Path -Path $SummaryFile -Leaf)"
+    Get-Content -LiteralPath $SummaryFile -Raw
     ""
+) -join "`r`n"
+
+$PreviousHistory = ""
+
+if (Test-Path -LiteralPath $HistoryFile -PathType Leaf) {
+    $PreviousHistory = Get-Content -LiteralPath $HistoryFile -Raw
+}
+else {
+    $PreviousSummaries = @(
+        Get-ChildItem -LiteralPath $LogFolder `
+            -Filter "BulkBuild_*.txt" `
+            -File |
+        Where-Object {
+            $_.Name -match '^BulkBuild_[0-9]{8}_[0-9]{6}\.txt$' -and
+            $_.FullName -ne $SummaryFile
+        } |
+        Sort-Object Name -Descending
+    )
+
+    $PreviousHistoryEntries = foreach ($File in $PreviousSummaries) {
+        "============================================================"
+        "Run: $($File.Name)"
+        Get-Content -LiteralPath $File.FullName -Raw
+        ""
+    }
+
+    $PreviousHistory = $PreviousHistoryEntries -join "`r`n"
 }
 
-$HistoryEntries -join "`r`n" |
+(@($CurrentHistoryEntry, $PreviousHistory) -join "`r`n") |
     Out-File -FilePath $HistoryFile -Encoding UTF8
 
 Write-Host "History updated (newest first): $HistoryFile" -ForegroundColor Green
 
-Add-Type -AssemblyName System.Windows.Forms
+Remove-OldBulkSummaries `
+    -Directory $LogFolder `
+    -MaxFiles $MaxLogFiles
 
-$CompletionIcon = [System.Windows.Forms.MessageBoxIcon]::Information
+if ($ShowNotification) {
+    Add-Type -AssemblyName System.Windows.Forms
 
-if ($FailedCount -gt 0) {
-    $CompletionIcon = [System.Windows.Forms.MessageBoxIcon]::Warning
-}
+    $CompletionIcon = [System.Windows.Forms.MessageBoxIcon]::Information
 
-$CompletionMessage = @"
+    if ($FailedCount -gt 0) {
+        $CompletionIcon = [System.Windows.Forms.MessageBoxIcon]::Warning
+    }
+
+    $CompletionMessage = @"
 Bulk compilation completed.
 
 Total programs : $($Programs.Count)
@@ -355,19 +498,25 @@ Elapsed        : $BulkElapsedTime
 Successful     : $SuccessCount
 Warnings       : $WarningCount
 Failed         : $FailedCount
+Summary log    : $SummaryFile
 "@
 
-[System.Windows.Forms.MessageBox]::Show(
-    $CompletionMessage,
-    "Bulk Compile Summary",
-    [System.Windows.Forms.MessageBoxButtons]::OK,
-    $CompletionIcon,
-    [System.Windows.Forms.MessageBoxDefaultButton]::Button1,
-    [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly
-) | Out-Null
-
-if ($FailedCount -gt 0) {
-    exit 1
+    [System.Windows.Forms.MessageBox]::Show(
+        $CompletionMessage,
+        "Bulk Compile Summary",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        $CompletionIcon
+    ) | Out-Null
 }
 
-exit 0
+if ($FailedCount -gt 0) {
+    $FailureMessage = "Bulk compilation completed with $FailedCount failed program(s). Summary: $SummaryFile"
+
+    if ($ThrowOnFailure) {
+        throw $FailureMessage
+    }
+
+    Write-Warning $FailureMessage
+}
+
+return

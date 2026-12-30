@@ -1,133 +1,216 @@
 # Mainframe-Jenkins
 
-This repository demonstrates a Windows-based Jenkins CI/CD pipeline for COBOL-DB2 programs. It uploads COBOL source to IBM z/OS, submits compile, bind, and run JCL through IBM Z Open Editor/Zowe, and displays the JES output for each job.
+Build COBOL programs for IBM z/OS from Windows PowerShell, VS Code, or Jenkins.
+Local builds use Zowe CLI. The Jenkins pipeline uploads, compiles, binds, and
+runs the COBOL-DB2 programs.
 
-## Repository contents
+## Repository layout
 
-Mainframe-Jenkins/
-├── Jenkinsfile                 # Jenkins declarative pipeline
-├── compile_build/
-│   └── build.ps1               # Local/VS Code PowerShell build
-├── src/
-│   ├── coboldb2/
-│   │   ├── COBPGM1.cbl         # DB2 account report
-│   │   └── COBPGM2.cbl         # DB2 department report
-│   └── jcl/
-│       ├── COMPDB2.jcl         # Compile and link JCL
-│       ├── BINDDB2.jcl         # DB2 bind JCL
-│       └── RUNJCL.jcl          # DB2 run JCL
-├── logs/                       # Saved JES job logs
-└── .vscode/tasks.json          # VS Code build task
+The fenced tree below keeps its alignment when displayed on GitHub. Build logs
+are generated locally and ignored by Git.
 
-## How the Jenkins pipeline works
-
-The pipeline uses a Jenkins agent running on Windows and performs these stages:
-
-1. **Checkout** - checks out the repository.
-2. **Upload COBOL Sources** - finds `src/coboldb2/*.cbl` and uploads each file to `Z10791.CBL(<PROGRAM>)`.
-3. **Compile Programs** - replaces `&PGMNAME` in `COMPDB2.jcl`, submits the temporary JCL, and returns all JES spool output.
-4. **Bind Programs** - creates the DB2 package and plan association using `BINDDB2.jcl`.
-5. **Run Programs** - submits `RUNJCL.jcl` to execute each compiled program.
-
-The pipeline processes every `.cbl` file in `src/coboldb2`, using the file name as the COBOL program name. For example, `COBPGM1.cbl` becomes member `COBPGM1`.
-
-## Jenkins prerequisites
-
-The Jenkins agent must provide:
-
-- Windows with PowerShell
-- Jenkins Git support
-- Zowe CLI with the `zowe` command available in `PATH`
-- Network access to the z/OSMF host
-- Permission to access the configured PDSs and submit jobs
-
-The Jenkins credential and z/OS values are defined in `Jenkinsfile`:
-
-| Setting | Current value |
-|---|---|
-| Credential ID | `zosmf-credentials` |
-| z/OSMF host | `204.90.115.200` |
-| z/OSMF port | `10443` |
-| COBOL source PDS | `Z10791.CBL` |
-| Load library | `Z10791.LOAD` |
-| DB2 plan | `Z10791` |
-| DB2 subsystem | `DBDG` |
-
-The pipeline uses the Jenkins **Username with password** credential type for z/OSMF authentication. Create the credential before running the pipeline:
-
-1. Open **Jenkins > Manage Jenkins > Credentials**.
-2. Select the appropriate domain and choose **Add Credentials**.
-3. Select **Username with password**.
-4. Set the credential ID to `zosmf-credentials`.
-5. Enter the authorized z/OSMF user and password.
-
-The pipeline intentionally disables Zowe certificate verification with `--reject-unauthorized false`. For a production Jenkins environment, configure a trusted certificate and remove this option.
-
-## Configure the Jenkins job
-
-1. Create a **Pipeline** job in Jenkins.
-2. Set **Pipeline definition** to **Pipeline script from SCM**.
-3. Select Git and enter `https://github.com/shubhamssoitkar/Mainframe-Jenkins.git`.
-4. Set the branch or branch specifier to the desired branch.
-5. Set the Jenkinsfile path to `Jenkinsfile`.
-6. Ensure the credential and z/OS values match the target system.
-7. Run **Build Now**.
-
-The pipeline generates temporary files named `COMPDB2_<PROGRAM>.jcl`, `BINDDB2_<PROGRAM>.jcl`, and `RUNJCL_<PROGRAM>.jcl`, then deletes them after submission.
-
-## Local VS Code build
-
-The repository also includes `compile_build/build.ps1` and a default VS Code build task in `.vscode/tasks.json`.
-
-Requirements:
-
-- Windows PowerShell
-- Zowe CLI
-- Zowe configuration or command environment that exposes `zowe.cmd`
-- Access to the PDSs configured in `build.ps1`
-
-Open a COBOL file and run **Terminal > Run Build Task**, or execute:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass `
-  -File .\compile_build\build.ps1 `
-  -SourceFile .\src\coboldb2\COBPGM1.cbl
+```text
+.
+|-- .gitignore
+|-- .vscode/tasks.json
+|-- Jenkinsfile
+|-- README.md
+|-- changedlog.txt
+|-- mainframe-environments.json
+|-- compile_build/
+|   |-- build.ps1
+|   |-- build-multiple.ps1
+|   |-- bulk_compile_programs.txt
+|   |-- config/development.json
+|   `-- logs/                 (generated)
+`-- src/
+    |-- cobol/COPYPS.cbl
+    |-- coboldb2/
+    |   |-- COBPGM1.cbl
+    |   `-- COBPGM2.cbl
+    `-- jcl/
+        |-- COMPDB2.jcl
+        |-- BINDDB2.jcl
+        `-- RUNJCL.jcl
 ```
 
-`compile_build/build.ps1` detects COBOL-DB2 source, uploads it to `Z10791.VEGA2T.COBDB2`, submits `Z10791.VEGA2T.JCL(COMPDB2)`, saves the JES spool output in `compile_build/logs/`, and retains at most 10 generated log files. It reports when the compile job starts and completes, and its elapsed time, in the console and completion dialog.
+## 1. Set up your environment
 
-### Bulk build
+For local builds, install Zowe CLI and configure authentication for your
+z/OSMF system. You also need network access and permission to read and update
+the required datasets and submit JES jobs.
 
-Run the **Bulk Compile Mainframe Programs** task (bound to `Ctrl+Alt+Shift+M`) to process the entries in `compile_build/bulk_compile_programs.txt`. Add one program name per line under `[GIT]` for a local `.cbl` file, or under `[MAINFRAME]` after setting `LIBRARY=<source PDS>` for mainframe source members. Local source files are searched by name under the repository; mainframe entries are read from the specified PDS. The console and saved summaries include bulk start/end times and elapsed time, plus start/end times and elapsed time for each program. When all entries are processed, a dialog shows the overall duration and success, warning, and failure counts. The bulk runner saves per-run summaries in `compile_build/logs/` and refreshes `BulkBuild_History.txt` with the newest run at the top, followed by earlier runs.
+Environment selection is split across two files:
 
-The configured `[GIT]` entries must have matching `.cbl` files in this checkout; entries without a local source are reported as failed. Each program is built using the same logic as the single-program script.
+- `mainframe-environments.json` selects the default environment and maps its
+  name to a profile file.
+- `compile_build/config/development.json` contains the DEV host, port,
+  datasets, DB2 settings, and remote compiler JCL members.
 
-## Current COBOL programs
+Update the profile with the values for your system. Do not store passwords in
+these JSON files.
 
-### COBPGM1
+To add another environment, copy `development.json` to a new profile file,
+replace its values, and add its path to `mainframe-environments.json`. For
+example:
 
-`COBPGM1.cbl` reads account rows from `Z10791.ACCOUNT`, calculates a total balance, and prints an account report.
+```json
+{
+  "activeEnvironment": "DEV",
+  "environments": {
+    "DEV": "compile_build/config/development.json",
+    "PREPROD": "compile_build/config/preprod.json"
+  }
+}
+```
 
-### COBPGM2
+Set `activeEnvironment` to choose the default. For a one-time run, pass
+`-EnvironmentName PREPROD` instead. For bulk builds that list full dataset
+names, update the `LIBRARY=` entries to match the selected profile.
 
-`COBPGM2.cbl` reads department rows from `IBMUSER.DEPT` and prints department details and a department count.
+## 2. Compile one program
 
-## JCL customization
+### In VS Code
 
-Update these files when the target mainframe environment differs:
+Open a COBOL file and run **Terminal > Run Build Task** (or press
+**Ctrl+Shift+B**). The default **Compile COBOL DB2** task builds the active
+editor file.
 
-- `src/jcl/COMPDB2.jcl`
-  - compiler and link libraries
-  - COBOL source PDS
-  - DBRM library
-  - load PDS
-- `src/jcl/BINDDB2.jcl`
-  - DB2 subsystem, load libraries, DBRM library, bind plan, and member
-- `src/jcl/RUNJCL.jcl`
-  - DB2 subsystem, load libraries, plan, and program name
+### In PowerShell
 
-The Jenkins pipeline substitutes `&PGMNAME` in each JCL template. Program names must match the COBOL `PROGRAM-ID` and have no spaces.
+From the repository root, run:
 
-## Logs
+```powershell
+.\compile_build\build.ps1 -SourceFile .\src\coboldb2\COBPGM1.cbl
+```
 
-JES spool logs saved by `compile_build/build.ps1` are stored in `compile_build/logs/`. Jenkins prints spool output directly in the build console because the pipeline submits jobs with `--view-all-spool-content`.
+To use a configured environment other than the default:
+
+```powershell
+.\compile_build\build.ps1 `
+  -SourceFile .\src\coboldb2\COBPGM1.cbl `
+  -EnvironmentName PREPROD
+```
+
+The source can be a local `.cbl` file or a Zowe Explorer mainframe path such
+as `\zosmf\DATA.SET.NAME\MEMBER.cbl`. The build detects COBOL versus DB2
+programs, checks `COPY` dependencies, uploads local source and needed
+copybooks, submits the configured compiler JCL member, and reports the JES
+job and return code. Mainframe source is read from its PDS and is not uploaded
+again.
+
+Local copybooks can be placed in `src/copybooks` as `.cpy`, `.copy`, or
+extensionless files. The script checks them against the configured copybook
+PDS; it uploads a missing or changed copybook and fails if it is missing both
+locally and on the mainframe. This repository supports `COBOL` and
+`COBOL-DB2`; CICS build types are not configured.
+
+Return codes through `CC 0004` are accepted; RC 4 can still include compiler
+warnings. Higher or abnormal return codes fail the build. Single builds save
+the JES spool log in `compile_build/logs/` and show a completion dialog.
+Use `-NoNotification` to suppress the dialog.
+
+## 3. Bulk compile
+
+Edit `compile_build/bulk_compile_programs.txt`, then run **Bulk Compile
+Mainframe Programs** from **Terminal > Run Task**, or execute:
+
+```powershell
+.\compile_build\build-multiple.ps1
+```
+
+Use `[GIT]` for local source files and `[MAINFRAME]` for mainframe members.
+For example:
+
+```text
+[GIT]
+COBPGM1
+COBPGM2
+
+[MAINFRAME]
+LIBRARY=Z10791.VEGA2T.COBOL
+CBL0001
+CUSTPGM
+
+LIBRARY=Z10791.VEGA2T.COBDB2
+BANKDB2
+COBPGM1
+```
+
+Under `[GIT]`, each name must match one local `.cbl` filename. Under
+`[MAINFRAME]`, set `LIBRARY=` before listing programs. Use a full dataset name
+or a configured source key such as `COBOL`; a full name must match a source
+dataset in the selected environment profile. Blank lines and lines beginning
+with `#` are ignored.
+
+Bulk builds compile entries one at a time; they do not bind or run programs.
+The summary lists programs in input order (`SrNo` ascending) and includes
+return codes, statuses, and timing. It is saved in `compile_build/logs/`, and
+the run history is updated in `BulkBuild_History.txt`. Bulk builds do not save
+individual JES spool logs.
+
+Summary columns are `SrNo`, `Program`, `StartedAt`, `ReturnCode`, `Status`,
+`CompletedAt`, `Elapsed`, `Source`, and `Library`.
+
+| Return code | Bulk status |
+|---|---|
+| `CC 0000` | Success |
+| `CC 0001` through `CC 0004` | Warning |
+| Above `CC 0004`, missing return code, or build error | Failed |
+
+Failures produce a warning and summary path by default. Use
+`-ThrowOnFailure` when automation needs a terminating error. The completion
+popup is off by default; `-ShowNotification` enables it and waits for you to
+dismiss it. The script retains the 10 newest timestamped bulk summaries.
+
+## 4. Jenkins pipeline
+
+The Jenkinsfile processes each `src/coboldb2/*.cbl` file. It checks out the
+repository, uploads the sources, submits the compile JCL, binds the DB2 plan,
+and submits the run JCL. **The run stage executes automatically** after bind.
+This differs from the PowerShell bulk build, which only compiles.
+
+To configure Jenkins:
+
+1. Create a Pipeline job using **Pipeline script from SCM** and point it to
+   this repository's `Jenkinsfile`.
+2. Use a Windows agent with Zowe CLI available.
+3. Add a Jenkins **Username with password** credential with ID
+   `zosmf-credentials`.
+4. Run the job. Set `MAINFRAME_ENVIRONMENT` to a configured environment, or
+   leave it blank to use `activeEnvironment`.
+
+The Jenkinsfile has no trigger configured; set up a webhook or SCM polling in
+Jenkins if needed. It prints available JES output but does not explicitly parse
+JES return codes. Its Zowe commands currently disable certificate validation;
+configure a trusted certificate and remove `--reject-unauthorized false` for
+production.
+
+## JCL and logs
+
+- `src/jcl/COMPDB2.jcl` is the Jenkins DB2 compile/link template.
+- `src/jcl/BINDDB2.jcl` binds the DB2 plan.
+- `src/jcl/RUNJCL.jcl` runs the program.
+
+Jenkins renders these local templates with values from the selected profile.
+The PowerShell build instead submits a compiler JCL member from the profile's
+remote `compilerJcl` dataset. Local templates are not automatically uploaded
+to the remote JCL dataset; keep both sets of JCL configured as needed.
+
+Single-build JES spool files and bulk summaries are in `compile_build/logs/`.
+Jenkins command and spool output is in the Jenkins build console. The DB2
+examples reference `Z10791.ACCOUNT` and `IBMUSER.DEPT`; those tables and
+permissions must exist on the target system to run the programs.
+
+### Common issues
+
+- **Environment not found:** check the environment name, mapping, and profile
+  JSON path.
+- **Bulk dataset not configured:** make `LIBRARY=` match a source dataset in
+  the selected profile.
+- **Copybook missing:** add it to `src/copybooks` or to the configured copybook
+  PDS.
+- **Compile return code above 4:** inspect the JES output. Single builds save
+  spool logs; bulk summaries contain statuses and return codes only.
+- **Bulk popup waiting:** the popup is optional. If you ran with
+  `-ShowNotification`, dismiss it to return to the prompt.

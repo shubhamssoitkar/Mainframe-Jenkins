@@ -8,10 +8,14 @@
 # 1. Add program names under the appropriate section.
 # 2. [GIT]       - Programs from local Git repository.
 # 3. [MAINFRAME] - Programs from mainframe PDS libraries.
-# 4. LIBRARY     - Source PDS for mainframe programs.
+# 4. LIBRARY     - Full source PDS dataset name for the selected environment.
+#                  Dataset names must match that environment's configured source PDS.
+#                  Source-library keys such as COBOL are also accepted.
 # 5. Enter one program name per line.
 # 6. Lines starting with # and blank lines are ignored.
 # 7. Program type and compiler are detected automatically.
+# RUNNING THE BULK COMPILATION:
+# CMD --> .\compile_build\build-multiple.ps1
 # ==================================================
 
 [GIT]

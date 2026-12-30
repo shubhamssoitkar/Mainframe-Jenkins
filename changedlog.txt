@@ -1,0 +1,14 @@
+CHANGE LOG
+==========
+
+Add one row per change, using the next serial number.
+
+| Sr No | Version | Date       | Summary                                | Description                                                                                | Changed User |
+|-------|---------|------------|----------------------------------------|--------------------------------------------------------------------------------------------|--------------|
+| 1     | 1.0     | 2026-12-30 | Created change log                     | Added repository-level change tracking.                                                    | shubham      |
+| 2     | 1.1     | 2026-12-30 | Centralized environment configuration  | Added shared environment settings for PowerShell, bulk builds, Jenkins, and JCL rendering. | shubham      |
+| 3     | 1.2     | 2026-12-30 | Added text profile for build.ps1       | Added selectable config text profiles for local single-build settings.                    | shubham      |
+| 4     | 1.3     | 2026-12-30 | Removed unused CICS profile entries    | Kept only source PDS and JCL member settings for enabled PowerShell build types.           | shubham      |
+| 5     | 1.4     | 2026-12-30 | Improved build completion feedback     | Run single-build task in STA and show log failures or the bulk summary path in dialogs.     | shubham      |
+| 6     | 1.5     | 2026-12-30 | Unified environment selection          | Made JSON the sole environment configuration for local, bulk, and Jenkins builds.          | shubham      |
+| 7     | 1.6     | 2026-12-30 | Pruned obsolete build inputs           | Removed unused files and disabled CICS PDS/JCL entries; retained active COBOL/DB2 settings.  | shubham      |

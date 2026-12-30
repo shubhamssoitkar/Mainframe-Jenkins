@@ -12,6 +12,7 @@
             "command": "powershell.exe",
             "args": [
                 "-NoProfile",
+                "-STA",
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
@@ -39,7 +40,7 @@
         // ==================================================
         {
             "label": "Bulk Compile Mainframe Programs",
-            "type": "process",
+            "type": "shell",
             "command": "powershell.exe",
             "args": [
                 "-NoProfile",
@@ -51,7 +52,7 @@
             ],
             "presentation": {
                 "reveal": "always",
-                "panel": "shared",
+                "panel": "dedicated",
                 "clear": true
             },
             "problemMatcher": []
