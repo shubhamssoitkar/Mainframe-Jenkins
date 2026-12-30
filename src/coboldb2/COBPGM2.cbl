@@ -85,5 +85,5 @@
 
        SUMMARY-PARA.
            DISPLAY "===================================="
-           DISPLAY "TOTAL DEPARTMENTS : " WS-TOTAL-DEPTS
+           DISPLAY "TOTAL DEPARTMENTS.. : " WS-TOTAL-DEPTS
            DISPLAY "====================================".
