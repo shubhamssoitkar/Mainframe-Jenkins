@@ -142,7 +142,7 @@ def renderJcl(
 }
 
 
-def getChangedCobolFiles() {
+def getChangedCobolFiles(String programType = null) {
 
     def changedPrograms = env.CHANGED_PROGRAMS?.trim()
 
@@ -151,10 +151,141 @@ def getChangedCobolFiles() {
     }
 
     return changedPrograms.split(',').collect { programPath ->
+        def normalizedPath = programPath.replace('\\', '/')
+        def type = normalizedPath.toLowerCase().startsWith('src/coboldb2/') ?
+            'COBOL-DB2' : 'COBOL'
+
         [
-            name: programPath.tokenize('/').last(),
-            path: programPath
+            name: normalizedPath.tokenize('/').last(),
+            path: programPath,
+            type: type
         ]
+    }.findAll { program ->
+        !programType || program.type == programType
+    }
+}
+
+
+def runJclJob(
+    String stageName,
+    String templateName,
+    String outputName,
+    String programName,
+    Map replacements,
+    Map zosmf,
+    String logDirectory,
+    List results
+) {
+
+    def result = [
+        stage: stageName,
+        program: programName,
+        jobId: 'UNKNOWN',
+        returnCode: 'UNKNOWN',
+        status: 'FAILED'
+    ]
+    def jclPath = ''
+
+    try {
+        echo "${stageName}: ${programName}"
+
+        jclPath = renderJcl(
+            templateName,
+            outputName,
+            programName,
+            replacements
+        )
+
+        def jobOutput = bat(
+            script: """
+                @echo off
+                zowe zos-jobs submit local-file "${jclPath}" ^
+                    --host "${zosmf.host}" ^
+                    --port "${zosmf.port}" ^
+                    --user %ZOSMF_USER% ^
+                    --password %ZOSMF_PASS% ^
+                    --reject-unauthorized false ^
+                    --wait-for-output ^
+                    --response-format-json
+            """,
+            returnStdout: true
+        ).trim()
+
+        def jobResult = readJSON(
+            text: jobOutput,
+            returnPojo: true
+        )
+        def jobData = jobResult.data ?: jobResult
+
+        result.jobId = jobData.jobid?.toString() ?: 'UNKNOWN'
+        result.returnCode = jobData.retcode?.toString() ?: 'UNKNOWN'
+
+        if (!(result.jobId ==~ /[A-Z]+\d+/)) {
+            error(
+                "Invalid or missing JES Job ID for ${programName}: " +
+                "${result.jobId}"
+            )
+        }
+
+        echo "Downloading JES logs for ${result.jobId}"
+        def downloadStatus = bat(
+            returnStatus: true,
+            script: """
+                @echo off
+                zowe zos-jobs download output "${result.jobId}" ^
+                    --directory "${logDirectory}" ^
+                    --host "${zosmf.host}" ^
+                    --port "${zosmf.port}" ^
+                    --user %ZOSMF_USER% ^
+                    --password %ZOSMF_PASS% ^
+                    --reject-unauthorized false
+            """
+        )
+
+        if (downloadStatus != 0) {
+            error(
+                "JES spool download failed for ${programName}, " +
+                "Job ID: ${result.jobId}"
+            )
+        }
+
+        def rcMatch = (result.returnCode =~ /^CC\s+(\d+)$/)
+        if (!rcMatch.matches()) {
+            error("Unexpected JES return code: ${result.returnCode}")
+        }
+
+        def rc = rcMatch.group(1).toInteger()
+        if (rc == 0) {
+            result.status = 'SUCCESS'
+        } else if (rc == 4) {
+            result.status = 'WARNING'
+        }
+
+        echo "Stage       : ${stageName}"
+        echo "Program     : ${programName}"
+        echo "Job ID      : ${result.jobId}"
+        echo "Return Code : ${result.returnCode}"
+        echo "Status      : ${result.status}"
+
+        if (result.status == 'FAILED') {
+            error(
+                "${stageName} FAILED for ${programName}, " +
+                "Job ID: ${result.jobId}, " +
+                "Return Code: ${result.returnCode}"
+            )
+        }
+    } catch (Exception exception) {
+        result.status = 'FAILED'
+        throw exception
+    } finally {
+        results.add(result)
+
+        if (jclPath && fileExists(jclPath)) {
+            bat(
+                returnStatus: true,
+                script: "del /F /Q \"${jclPath.replace('/', '\\')}\""
+            )
+        }
     }
 }
 
@@ -178,10 +309,6 @@ pipeline {
         )
     }
 
-    environment {
-        COBOL_DIR = 'src/coboldb2'
-    }
-
     stages {
 
         stage('Checkout') {
@@ -203,17 +330,37 @@ pipeline {
 
                     def programs = changedFiles
                         .readLines()
-                        .findAll {
-                            it.startsWith('src/coboldb2/') &&
-                            it.toLowerCase().endsWith('.cbl')
+                        .findAll { path ->
+                            def normalizedPath =
+                                path.replace('\\', '/').toLowerCase()
+
+                            normalizedPath.endsWith('.cbl') &&
+                            (normalizedPath.startsWith('src/cobol/') ||
+                                normalizedPath.startsWith('src/coboldb2/'))
                         }
+                    def cobolPrograms = programs.findAll {
+                        it.replace('\\', '/').toLowerCase()
+                            .startsWith('src/cobol/')
+                    }
+                    def db2Programs = programs.findAll {
+                        it.replace('\\', '/').toLowerCase()
+                            .startsWith('src/coboldb2/')
+                    }
 
                     env.CHANGED_PROGRAMS = programs.join(',')
+                    env.CHANGED_COBOL_PROGRAMS = cobolPrograms.join(',')
+                    env.CHANGED_DB2_PROGRAMS = db2Programs.join(',')
 
                     if (programs) {
                         echo(
                             "Changed COBOL programs: " +
                             "${programs.join(', ')}"
+                        )
+                        echo(
+                            "Pure COBOL: ${cobolPrograms.join(', ') ?: 'none'}"
+                        )
+                        echo(
+                            "COBOL-DB2: ${db2Programs.join(', ') ?: 'none'}"
                         )
                     } else {
                         echo 'No COBOL programs changed.'
@@ -289,11 +436,11 @@ pipeline {
         }
 
 
-        stage('Compile Programs') {
+        stage('Compile COBOL') {
 
             when {
                 expression {
-                    return env.CHANGED_PROGRAMS?.trim()
+                    return env.CHANGED_COBOL_PROGRAMS?.trim()
                 }
             }
 
@@ -318,151 +465,21 @@ pipeline {
                         def zosmf = settings.zosmf
                         def replacements = jclConfigurationValues(settings)
 
-                        def cobolFiles = getChangedCobolFiles()
-
-                        cobolFiles.each { file ->
-
+                        getChangedCobolFiles('COBOL').each { file ->
                             def pgmName = file.name
                                 .replaceAll(/(?i)\.cbl$/, '')
                                 .toUpperCase()
 
-                            def jobId = 'UNKNOWN'
-                            def returnCode = 'UNKNOWN'
-                            def status = 'FAILED'
-
-                            def jclPath = ''
-
-                            def logDirectory =
-                                "build-logs/${pgmName}"
-
-                            try {
-
-                                echo "Compiling program: ${pgmName}"
-
-                                jclPath = renderJcl(
-                                    'COMPDB2.jcl',
-                                    "COMPDB2_${pgmName}.jcl",
-                                    pgmName,
-                                    replacements
-                                )
-
-                                def jobOutput = bat(
-                                    script: """
-                                        @echo off
-                                        zowe zos-jobs submit local-file "${jclPath}" ^
-                                            --host "${zosmf.host}" ^
-                                            --port "${zosmf.port}" ^
-                                            --user %ZOSMF_USER% ^
-                                            --password %ZOSMF_PASS% ^
-                                            --reject-unauthorized false ^
-                                            --wait-for-output ^
-                                            --response-format-json
-                                    """,
-                                    returnStdout: true
-                                ).trim()
-
-                                def jobResult = readJSON(
-                                    text: jobOutput,
-                                    returnPojo: true
-                                )
-
-                                def jobData =
-                                    jobResult.data ?: jobResult
-
-                                jobId =
-                                    jobData.jobid?.toString() ?: 'UNKNOWN'
-
-                                returnCode =
-                                    jobData.retcode?.toString() ?: 'UNKNOWN'
-
-                                echo "Program     : ${pgmName}"
-                                echo "Job ID      : ${jobId}"
-                                echo "Return Code : ${returnCode}"
-
-                                if (!(jobId ==~ /[A-Z]+\d+/)) {
-                                    error(
-                                        "Invalid or missing JES Job ID " +
-                                        "for ${pgmName}: ${jobId}"
-                                    )
-                                }
-
-                                // Download the complete JES spool output.
-                                echo "Downloading JES logs for ${jobId}"
-
-                                def downloadStatus = bat(
-                                    returnStatus: true,
-                                    script: """
-                                        @echo off
-                                        zowe zos-jobs download output "${jobId}" ^
-                                            --directory "${logDirectory}" ^
-                                            --host "${zosmf.host}" ^
-                                            --port "${zosmf.port}" ^
-                                            --user %ZOSMF_USER% ^
-                                            --password %ZOSMF_PASS% ^
-                                            --reject-unauthorized false
-                                    """
-                                )
-
-                                if (downloadStatus != 0) {
-                                    error(
-                                        "JES spool download failed for " +
-                                        "${pgmName}, Job ID: ${jobId}"
-                                    )
-                                }
-
-                                // Validate the actual JES return code.
-                                def rcMatch =
-                                    (returnCode =~ /^CC\s+(\d+)$/)
-
-                                if (!rcMatch.matches()) {
-                                    error(
-                                        "Unexpected JES return code: " +
-                                        "${returnCode}"
-                                    )
-                                }
-
-                                def rc = rcMatch.group(1).toInteger()
-
-                                if (rc == 0) {
-                                    status = 'SUCCESS'
-                                } else if (rc == 4) {
-                                    status = 'WARNING'
-                                } else {
-                                    status = 'FAILED'
-                                }
-
-                                echo '----------------------------------------'
-                                echo "Program     : ${pgmName}"
-                                echo "Job ID      : ${jobId}"
-                                echo "Return Code : ${returnCode}"
-                                echo "Status      : ${status}"
-                                echo '----------------------------------------'
-
-                                if (status == 'FAILED') {
-                                    error(
-                                        "Compilation FAILED: ${pgmName}, " +
-                                        "Job ID: ${jobId}, " +
-                                        "Return Code: ${returnCode}"
-                                    )
-                                }
-
-                            } finally {
-
-                                compilationResults.add([
-                                    program: pgmName,
-                                    jobId: jobId,
-                                    returnCode: returnCode,
-                                    status: status
-                                ])
-
-                                if (jclPath && fileExists(jclPath)) {
-                                    bat(
-                                        returnStatus: true,
-                                        script:
-                                            "del /F /Q \"${jclPath.replace('/', '\\')}\""
-                                    )
-                                }
-                            }
+                            runJclJob(
+                                'COBOL Compile',
+                                'COMPCOB.jcl',
+                                "COMPCOB_${pgmName}.jcl",
+                                pgmName,
+                                replacements,
+                                zosmf,
+                                "build-logs/COBOL/${pgmName}",
+                                compilationResults
+                            )
                         }
                     }
                 }
@@ -470,18 +487,100 @@ pipeline {
         }
 
 
-        stage('Bind Programs') {
+        stage('Compile and Link COBOL-DB2') {
 
             when {
                 expression {
-                    return false
+                    return env.CHANGED_DB2_PROGRAMS?.trim()
                 }
             }
 
             steps {
-                echo(
-                    'Bind stage disabled for automatic Git builds.'
-                )
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'zosmf-credentials',
+                        usernameVariable: 'ZOSMF_USER',
+                        passwordVariable: 'ZOSMF_PASS'
+                    )
+                ]) {
+
+                    script {
+
+                        def selectedEnvironment =
+                            loadEnvironmentConfiguration(
+                                params.MAINFRAME_ENVIRONMENT
+                            )
+                        def settings = selectedEnvironment.settings
+                        def replacements = jclConfigurationValues(settings)
+
+                        getChangedCobolFiles('COBOL-DB2').each { file ->
+                            def pgmName = file.name
+                                .replaceAll(/(?i)\.cbl$/, '')
+                                .toUpperCase()
+
+                            runJclJob(
+                                'COBOL-DB2 Compile and Link',
+                                'COMPDB2.jcl',
+                                "COMPDB2_${pgmName}.jcl",
+                                pgmName,
+                                replacements,
+                                settings.zosmf,
+                                "build-logs/COBOL-DB2/${pgmName}/compile-link",
+                                compilationResults
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+
+        stage('Bind COBOL-DB2') {
+
+            when {
+                expression {
+                    return env.CHANGED_DB2_PROGRAMS?.trim()
+                }
+            }
+
+            steps {
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'zosmf-credentials',
+                        usernameVariable: 'ZOSMF_USER',
+                        passwordVariable: 'ZOSMF_PASS'
+                    )
+                ]) {
+
+                    script {
+
+                        def selectedEnvironment =
+                            loadEnvironmentConfiguration(
+                                params.MAINFRAME_ENVIRONMENT
+                            )
+                        def settings = selectedEnvironment.settings
+                        def replacements = jclConfigurationValues(settings)
+
+                        getChangedCobolFiles('COBOL-DB2').each { file ->
+                            def pgmName = file.name
+                                .replaceAll(/(?i)\.cbl$/, '')
+                                .toUpperCase()
+
+                            runJclJob(
+                                'COBOL-DB2 Bind',
+                                'BINDDB2.jcl',
+                                "BINDDB2_${pgmName}.jcl",
+                                pgmName,
+                                replacements,
+                                settings.zosmf,
+                                "build-logs/COBOL-DB2/${pgmName}/bind",
+                                compilationResults
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -525,6 +624,7 @@ pipeline {
 
                     compilationResults.each { result ->
 
+                        summary += "Stage       : ${result.stage}\n"
                         summary += "Program     : ${result.program}\n"
                         summary += "Job ID      : ${result.jobId}\n"
                         summary += "Return Code : ${result.returnCode}\n"

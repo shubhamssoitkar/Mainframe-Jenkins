@@ -12,6 +12,7 @@ are generated locally and ignored by Git.
 ```text
 .
 |-- .gitignore
+|-- .vscode/settings.json
 |-- .vscode/tasks.json
 |-- Jenkinsfile
 |-- README.md
@@ -29,6 +30,7 @@ are generated locally and ignored by Git.
     |   |-- COBPGM1.cbl
     |   `-- COBPGM2.cbl
     `-- jcl/
+        |-- COMPCOB.jcl
         |-- COMPDB2.jcl
         |-- BINDDB2.jcl
         `-- RUNJCL.jcl
@@ -49,6 +51,14 @@ Environment selection is split across two files:
 
 Update the profile with the values for your system. Do not store passwords in
 these JSON files.
+
+COBOL Language Support uses `.vscode/settings.json` to resolve remote editor
+copybooks from the DEV DCLGEN and copybook datasets. It points to the Zowe
+Explorer profile `zosmf`; if your profile has a different name, update
+`cobol-lsp.cpy-manager.profiles`. Keep the dataset names aligned with the
+selected environment. No credentials are stored in the workspace settings.
+After changing these settings, run **Developer: Reload Window** and make sure
+the Zowe Explorer profile is connected so remote copybooks can be retrieved.
 
 To add another environment, copy `development.json` to a new profile file,
 replace its values, and add its path to `mainframe-environments.json`. For
@@ -165,10 +175,19 @@ dismiss it. The script retains the 10 newest timestamped bulk summaries.
 
 ## 4. Jenkins pipeline
 
-The Jenkinsfile processes each `src/coboldb2/*.cbl` file. It checks out the
-repository, uploads the sources, submits the compile JCL, binds the DB2 plan,
-and submits the run JCL. **The run stage executes automatically** after bind.
-This differs from the PowerShell bulk build, which only compiles.
+The Jenkinsfile detects changed `.cbl` files under `src/cobol` and
+`src/coboldb2`, then uploads them to the configured Jenkins source PDS.
+
+- `src/cobol`: submits `COMPCOB.jcl` for COBOL compile only. It does not
+  link-edit or create a load module.
+- `src/coboldb2`: submits `COMPDB2.jcl` to compile and link, then submits
+  `BINDDB2.jcl` to bind the DB2 plan if compile/link succeeds.
+- Program execution is not part of this pipeline. `RUNJCL.jcl` remains
+  separate for a deliberate run.
+
+The pipeline records each compile and bind job's return code and archives
+the summary and JES spool logs. It processes only changed COBOL source files.
+The PowerShell bulk build also compiles programs, but does not bind or run them.
 
 To configure Jenkins:
 
@@ -180,15 +199,17 @@ To configure Jenkins:
 4. Run the job. Set `MAINFRAME_ENVIRONMENT` to a configured environment, or
    leave it blank to use `activeEnvironment`.
 
-The Jenkinsfile has no trigger configured; set up a webhook or SCM polling in
-Jenkins if needed. It prints available JES output but does not explicitly parse
-JES return codes. Its Zowe commands currently disable certificate validation;
-configure a trusted certificate and remove `--reject-unauthorized false` for
-production.
+The pipeline uses Windows `bat` steps and requires a Windows agent with Git
+and Zowe CLI available. `readJSON` requires the Jenkins Pipeline Utility Steps
+plugin. The Jenkinsfile has no trigger configured; set up a webhook or SCM
+polling in Jenkins if needed. Zowe commands currently disable certificate
+validation; configure a trusted certificate and remove
+`--reject-unauthorized false` for production.
 
 ## JCL and logs
 
 - `src/jcl/COMPDB2.jcl` is the Jenkins DB2 compile/link template.
+- `src/jcl/COMPCOB.jcl` is the pure COBOL compile-only template.
 - `src/jcl/BINDDB2.jcl` binds the DB2 plan.
 - `src/jcl/RUNJCL.jcl` runs the program.
 
@@ -208,8 +229,10 @@ permissions must exist on the target system to run the programs.
   JSON path.
 - **Bulk dataset not configured:** make `LIBRARY=` match a source dataset in
   the selected profile.
-- **Copybook missing:** add it to `src/copybooks` or to the configured copybook
-  PDS.
+- **Copybook missing:** for builds, add it to `src/copybooks` or the configured
+  copybook PDS. For editor diagnostics such as `ACCOUNT: Copybook not found`,
+  check the datasets in `.vscode/settings.json` and the Zowe Explorer profile
+  used by COBOL Language Support.
 - **Compile return code above 4:** inspect the JES output. Single builds save
   spool logs; bulk summaries contain statuses and return codes only.
 - **Bulk popup waiting:** the popup is optional. If you ran with

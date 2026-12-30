@@ -1,0 +1,7 @@
+{
+  "cobol-lsp.cpy-manager.profiles": "zosmf",
+  "cobol-lsp.cpy-manager.paths-dsn": [
+    "Z10791.DCLGEN",
+    "Z10791.COPY"
+  ]
+}
