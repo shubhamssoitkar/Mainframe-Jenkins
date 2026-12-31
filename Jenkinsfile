@@ -166,6 +166,20 @@ def getChangedCobolFiles(String programType = null) {
 }
 
 
+def isSuccessfulJobResult(Map result) {
+    return result.status == 'SUCCESS'
+}
+
+
+def hasSuccessfulDb2Compilation(List results, String programName) {
+    return results.any { result ->
+        result.stage == 'COBOL-DB2 Compile and Link' &&
+        result.program == programName &&
+        isSuccessfulJobResult(result)
+    }
+}
+
+
 def runJclJob(
     String stageName,
     String templateName,
@@ -249,16 +263,18 @@ def runJclJob(
             )
         }
 
-        def rcMatch = (result.returnCode =~ /^CC\s+(\d+)$/)
+        def rcMatch = (
+            result.returnCode =~ /^(?:CC\s*)?(\d+)$/
+        )
         if (!rcMatch.matches()) {
             error("Unexpected JES return code: ${result.returnCode}")
         }
 
         def rc = rcMatch.group(1).toInteger()
-        if (rc == 0) {
+        if (rc <= 4) {
             result.status = 'SUCCESS'
-        } else if (rc == 4) {
-            result.status = 'WARNING'
+        } else {
+            result.status = 'FAILED'
         }
 
         echo "Stage       : ${stageName}"
@@ -268,7 +284,7 @@ def runJclJob(
         echo "Status      : ${result.status}"
 
         if (result.status == 'FAILED') {
-            error(
+            echo(
                 "${stageName} FAILED for ${programName}, " +
                 "Job ID: ${result.jobId}, " +
                 "Return Code: ${result.returnCode}"
@@ -276,7 +292,10 @@ def runJclJob(
         }
     } catch (Exception exception) {
         result.status = 'FAILED'
-        throw exception
+        echo(
+            "${stageName} FAILED for ${programName}: " +
+            "${exception.message}"
+        )
     } finally {
         results.add(result)
 
@@ -568,6 +587,17 @@ pipeline {
                                 .replaceAll(/(?i)\.cbl$/, '')
                                 .toUpperCase()
 
+                            if (!hasSuccessfulDb2Compilation(
+                                compilationResults,
+                                pgmName
+                            )) {
+                                echo(
+                                    "Skipping DB2 bind for ${pgmName}: " +
+                                    "COBOL-DB2 compile and link did not succeed."
+                                )
+                                return
+                            }
+
                             runJclJob(
                                 'COBOL-DB2 Bind',
                                 'BINDDB2.jcl',
@@ -630,6 +660,22 @@ pipeline {
                         summary += "Return Code : ${result.returnCode}\n"
                         summary += "Status      : ${result.status}\n"
                         summary += '----------------------------------------\n'
+                    }
+
+                    def successfulCount = compilationResults.count {
+                        isSuccessfulJobResult(it)
+                    }
+                    def failedCount = compilationResults.count {
+                        it.status == 'FAILED'
+                    }
+
+                    summary += '\n========================================\n'
+                    summary += "Successful jobs : ${successfulCount}\n"
+                    summary += "Failed jobs     : ${failedCount}\n"
+                    summary += '========================================\n'
+
+                    if (failedCount > 0) {
+                        currentBuild.result = 'FAILURE'
                     }
                 }
 
