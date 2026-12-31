@@ -4,6 +4,91 @@ Build COBOL programs for IBM z/OS from Windows PowerShell, VS Code, or Jenkins.
 Local builds use Zowe CLI. The Jenkins pipeline uploads, compiles, binds, and
 runs the COBOL-DB2 programs.
 
+           START
+             |
+             v
+      Checkout Git Repository
+             |
+             v
+      Detect Changed Programs
+             |
+             v
+     Any COBOL Files Changed?
+          /       \
+        NO         YES
+        |           |
+        v           v
+      SKIP     Load Environment
+               Configuration
+                    |
+                    v
+             Identify Program Type
+                    |
+             +------+------+
+             |             |
+             v             v
+           COBOL       COBOL-DB2
+             |             |
+             +------+------+
+                    |
+                    v
+           Upload Source to PDS
+                    |
+                    v
+             Upload Successful?
+                /       \
+              NO         YES
+              |           |
+              v           v
+            FAILED    Select JCL
+                         |
+                         v
+                   Submit via Zowe
+                         |
+                         v
+                   Compile Program
+                         |
+                         v
+                   Check Return Code
+                         |
+                  +------+------+ 
+                  |             |
+               CC 0000       CC 0008+
+               CC 0004          |
+                  |             v
+                  v           FAILED
+               SUCCESS
+                  |
+                  v
+             COBOL-DB2?
+              /     \
+            NO       YES
+            |         |
+            |         v
+            |      DB2 BIND
+            |         |
+            +----+----+
+                 |
+                 v
+          Record Job Result
+                 |
+                 v
+        More Changed Programs?
+             /       \
+           YES        NO
+            |          |
+            v          v
+       Next Program  Generate Summary
+                       |
+                       v
+                Archive JES Logs
+                       |
+                       v
+                 Final Build Status
+                       |
+                       v
+                      END
+
 ## Repository layout
 
 The fenced tree below keeps its alignment when displayed on GitHub. Build logs
@@ -237,3 +322,89 @@ permissions must exist on the target system to run the programs.
   spool logs; bulk summaries contain statuses and return codes only.
 - **Bulk popup waiting:** the popup is optional. If you ran with
   `-ShowNotification`, dismiss it to return to the prompt.
+
+
+           START
+             |
+             v
+      Checkout Git Repository
+             |
+             v
+      Detect Changed Programs
+             |
+             v
+     Any COBOL Files Changed?
+          /       \
+        NO         YES
+        |           |
+        v           v
+      SKIP     Load Environment
+               Configuration
+                    |
+                    v
+             Identify Program Type
+                    |
+             +------+------+
+             |             |
+             v             v
+           COBOL       COBOL-DB2
+             |             |
+             +------+------+
+                    |
+                    v
+           Upload Source to PDS
+                    |
+                    v
+             Upload Successful?
+                /       \
+              NO         YES
+              |           |
+              v           v
+            FAILED    Select JCL
+                         |
+                         v
+                   Submit via Zowe
+                         |
+                         v
+                   Compile Program
+                         |
+                         v
+                   Check Return Code
+                         |
+                  +------+------+ 
+                  |             |
+               CC 0000       CC 0008+
+               CC 0004          |
+                  |             v
+                  v           FAILED
+               SUCCESS
+                  |
+                  v
+             COBOL-DB2?
+              /     \
+            NO       YES
+            |         |
+            |         v
+            |      DB2 BIND
+            |         |
+            +----+----+
+                 |
+                 v
+          Record Job Result
+                 |
+                 v
+        More Changed Programs?
+             /       \
+           YES        NO
+            |          |
+            v          v
+       Next Program  Generate Summary
+                       |
+                       v
+                Archive JES Logs
+                       |
+                       v
+                 Final Build Status
+                       |
+                       v
+                      END

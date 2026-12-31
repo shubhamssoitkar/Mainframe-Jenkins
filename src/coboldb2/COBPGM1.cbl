@@ -73,7 +73,7 @@
            END-PERFORM.
 
        DISPLAY-RECORD-PARA.
-           DISPLAY "------------------------------------"
+           DISPLAY "---------------------------------------"
            DISPLAY "Account ID   : " WS-ACC-ID
            DISPLAY "Customer ID  : " WS-CUST-ID
            DISPLAY "Balance      : " WS-BALANCE
